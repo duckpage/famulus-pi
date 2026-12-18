@@ -4,11 +4,11 @@ import { PiHarness } from './harness';
 
 export class PiModule extends BaseModule {
   name = 'pi';
-  description = 'Agent harness: prompts run as sessions of the pi coding agent';
+  description = 'Agent harness: prompts run as sessions of the pi coding agent (settings in the optional `pi:` section)';
   readonly harness = new PiHarness();
 
   setup(): void {}
 }
 
 export const MODULE = new PiModule();
-export { PiHarness, piAgentDir, splitModelName, messageText, toHarnessEvent } from './harness';
+export { PiHarness, piSettings, providerConfig, splitModelName, messageText, toHarnessEvent, SESSIONS_DIR } from './harness';

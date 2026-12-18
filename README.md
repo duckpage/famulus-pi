@@ -12,8 +12,9 @@ section (Malleus or any OpenAI-compatible server).
 npx famulus add @duckpage/famulus-pi
 ```
 
-It has no config section: it reads `ai` (`model_name`, `api_key`, `thinking_level`) and pi's profile in
-`PI_CODING_AGENT_DIR` (`models.json`, written by the core from `ai.openai_*`).
+It reads the model from `ai` (`openai_base_url`, `openai_model_id`, `api_key`, ...) and registers it in pi in
+memory, with no `models.json`; the optional `pi:` section sets the timeouts. pi's state stays in the agent's data
+directory, never in `~/.pi`.
 
 ## Documentation
 

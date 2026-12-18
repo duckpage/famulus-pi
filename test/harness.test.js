@@ -1,7 +1,7 @@
 // pi's events become the core's, and the module offers the harness under the id ai.provider uses.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { MODULE, toHarnessEvent, splitModelName, messageText, piAgentDir } = require('../dist/index');
+const { MODULE, toHarnessEvent, splitModelName, messageText, piSettings, providerConfig } = require('../dist/index');
 
 test('the module provides the pi harness and needs no config section', () => {
   assert.equal(MODULE.name, 'pi');
@@ -29,13 +29,31 @@ test('a run pi will retry is not the end, and a model error is an error', () => 
   assert.deepEqual(toHarnessEvent({ type: 'agent_end', messages: failed }), { type: 'error', message: 'connection refused' });
 });
 
-test('model names split on the first slash, and the profile follows PI_CODING_AGENT_DIR', () => {
+test('model names split on the first slash', () => {
   assert.deepEqual(splitModelName('malleus/qwen/qwen3-32b'), { provider: 'malleus', model: 'qwen/qwen3-32b' });
   assert.deepEqual(splitModelName('openai'), { provider: 'openai', model: '' });
   assert.equal(messageText({ content: 'plain' }), 'plain');
-  const before = process.env.PI_CODING_AGENT_DIR;
-  process.env.PI_CODING_AGENT_DIR = '/data/pi';
-  assert.equal(piAgentDir(), '/data/pi');
-  assert.equal(piAgentDir(' /elsewhere '), '/elsewhere');
-  if (before === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = before;
+});
+
+test('a whole assistant message is an event; user messages and failed ones are not', () => {
+  assert.deepEqual(toHarnessEvent({ type: 'message_end', message: { role: 'assistant', stopReason: 'toolUse', content: [{ type: 'text', text: 'Reading.' }] } }),
+    { type: 'message', text: 'Reading.' });
+  assert.equal(toHarnessEvent({ type: 'message_end', message: { role: 'user', content: 'hi' } }), null);
+  assert.equal(toHarnessEvent({ type: 'message_end', message: { role: 'assistant', stopReason: 'error', content: [] } }), null);
+});
+
+test('the pi section has defaults for slow local models', () => {
+  assert.deepEqual(piSettings(), { bashTimeoutS: 900, httpIdleTimeoutMs: 1800000, providerTimeoutMs: 3600000 });
+  assert.deepEqual(piSettings({ bash_timeout_s: 60, http_idle_timeout_ms: 0 }), { bashTimeoutS: 60, httpIdleTimeoutMs: 0, providerTimeoutMs: 3600000 });
+});
+
+test('the ai section becomes a pi provider; explicit details win over the server', () => {
+  const ai = { openaiBaseUrl: 'http://m/v1', openaiModelId: 'qwen', apiKey: 'k', openaiReasoning: true, openaiThinkingFormat: 'qwen', openaiSupportsImages: false };
+  const p = providerConfig(ai, { contextWindow: 32768, images: true });
+  assert.equal(p.baseUrl, 'http://m/v1');
+  assert.equal(p.apiKey, 'k');
+  assert.deepEqual(p.models[0].input, ['text']);
+  assert.equal(p.models[0].contextWindow, 32768);
+  assert.deepEqual(p.models[0].compat, { thinkingFormat: 'qwen' });
+  assert.equal(providerConfig({ ...ai, openaiContextWindow: 8192 }, { contextWindow: 32768, images: false }).models[0].contextWindow, 8192);
 });
