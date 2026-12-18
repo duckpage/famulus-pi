@@ -42,6 +42,8 @@ when a release is **published**, takes the version from the tag (`v0.2.0` → `0
 npm tag `next`.
 
 - To release: *Releases → Draft a new release*, a new tag `v0.2.0` on `main`, the title `v0.2.0`, *Publish release*.
+- Official modules are released at the core's version, right after the core: `famulus init` writes them at
+  `^<core version>`, and this module builds against the core from npm.
   Nothing has to change on `main` first.
 - Release the core first when this version needs a newer one, and wait a few minutes for npm to serve it: the build
   installs the core from npm.
