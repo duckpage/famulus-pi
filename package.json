@@ -1,0 +1,47 @@
+{
+  "name": "@duckpage/famulus-pi",
+  "version": "0.1.0",
+  "description": "Famulus module: the pi coding agent as the agent harness, running every prompt as a pi session.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/duckpage/famulus-pi.git"
+  },
+  "homepage": "https://github.com/duckpage/famulus-pi",
+  "author": "DuckPage di Olimpi e Rusu S.n.c.",
+  "keywords": [
+    "famulus",
+    "famulus-module",
+    "agent-harness",
+    "pi",
+    "coding-agent"
+  ],
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md"
+  ],
+  "famulus": {
+    "module": "dist/index.js"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc",
+    "test": "node --test test/"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "^0.84.3"
+  },
+  "peerDependencies": {
+    "@duckpage/famulus": ">=0.2.0"
+  },
+  "devDependencies": {
+    "@duckpage/famulus": "^0.1.0",
+    "@types/node": "^26.0.0",
+    "typescript": "^7.0.2"
+  }
+}
