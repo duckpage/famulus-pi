@@ -174,6 +174,8 @@ export class PiHarness implements AgentHarness {
     if (!this.ctx || !this.sdk) throw new Error('pi harness used before initialize()');
     const { createAgentSessionRuntime, createAgentSessionServices, createAgentSessionFromServices, SessionManager, SettingsManager } = this.sdk;
     const systemPrompt = opts.systemPrompt || this.ctx.systemPrompt;
+    // The core's skills (the modules', then the owner's), read in place next to the ones pi finds in the cwd.
+    const additionalSkillPaths = (this.ctx.skillsDirs || []).filter((dir) => fs.existsSync(dir));
     const thinkingLevel = this.ctx.ai.thinkingLevel || 'medium';
     const { agentDir, model, models } = this;
     const { bashTimeoutS, httpIdleTimeoutMs, providerTimeoutMs } = this.settings;
@@ -207,7 +209,7 @@ export class PiHarness implements AgentHarness {
       // The configured system prompt: otherwise pi would use only the context files (AGENTS.md) of the cwd.
       const services = await createAgentSessionServices({
         cwd, agentDir, settingsManager, modelRuntime: models,
-        resourceLoaderOptions: { systemPrompt, extensionFactories: [bashTimeout] },
+        resourceLoaderOptions: { systemPrompt, additionalSkillPaths, extensionFactories: [bashTimeout] },
       });
       const result = await createAgentSessionFromServices({ services, sessionManager: sm, sessionStartEvent, model, thinkingLevel, customTools });
       return { ...result, services, diagnostics: services.diagnostics };
