@@ -57,3 +57,11 @@ test('the ai section becomes a pi provider; explicit details win over the server
   assert.deepEqual(p.models[0].compat, { thinkingFormat: 'qwen' });
   assert.equal(providerConfig({ ...ai, openaiContextWindow: 8192 }, { contextWindow: 32768, images: false }).models[0].contextWindow, 8192);
 });
+
+test('the pi section is described for the CLI and the app', () => {
+  const { validateSection } = require('@duckpage/famulus');
+  const { MODULE } = require('../dist/index');
+  const schema = MODULE.configSection.schema;
+  assert.deepEqual(validateSection(schema, { bash_timeout_s: 900, http_idle_timeout_ms: 0, provider_timeout_ms: 3600000 }), []);
+  assert.equal(validateSection(schema, { bash_timeout_s: 0, bash_timeout: 9 }).length, 2);
+});
