@@ -48,6 +48,9 @@ The optional `pi:` section:
 | `http_idle_timeout_ms` | 1800000 | max wait without bytes from the model (0 = never) |
 | `provider_timeout_ms` | 3600000 | timeout of one request to the model |
 
+The section is described with JSON Schema (`configSection`): the CLI and the app edit it through the core's API
+(`PUT /api/v1/config/pi`), validated.
+
 pi's defaults (a few minutes) are too short for slow local models. Install telemetry is off.
 
 ## The profile
