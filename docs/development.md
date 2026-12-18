@@ -25,14 +25,15 @@ modules:
 
 | file | what it holds |
 |---|---|
-| `src/harness.ts` | `PiHarness` (the core's `AgentHarness`): loads pi's SDK, the model catalog, one pi session per Famulus session, pi's events as the core's |
+| `src/harness.ts` | `PiHarness` (the core's `AgentHarness`): loads pi's SDK, registers the model of `ai` in memory, one file-backed pi session per Famulus session with the core's tools, pi's events as the core's |
 | `src/index.ts` | the module: offers the harness as its `harness` member |
 
 ## End to end
 
-A run with no model server: a fake OpenAI-compatible server on loopback, a `models.json` pointing at it, a
-`FamulusAgent` with this package in `modules:`, one `ai.analyze()`. It checks the answer, the system prompt and the
-working directory sent to the model. A change in how sessions run is then tried against Malleus.
+A run with no model server: a fake OpenAI-compatible server on loopback and a `FamulusAgent` with this package in
+`modules:`, its model in `ai.openai_*`. It checks the answer, the system prompt and the working directory sent to
+the model; a core tool called by the model; a session resumed from its file; the shell timeout of the `pi:` section.
+No real pi profile is read or written. A change in how sessions run is then tried against Malleus.
 
 ## Release
 

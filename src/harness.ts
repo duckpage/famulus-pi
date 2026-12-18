@@ -1,16 +1,33 @@
 // The pi coding agent as Famulus' agent harness: one pi session per Famulus session, in its own working directory.
+import * as fs from 'fs';
 import * as path from 'path';
 import { pathToFileURL } from 'url';
 import { getDynamicImport, logger, resolveEsmEntry } from '@duckpage/famulus';
 import type {
-  AgentHarness, HarnessAttachment, HarnessContext, HarnessEvent, HarnessListener, HarnessModel, HarnessSession, HarnessSessionOptions,
+  AgentHarness, HarnessAttachment, HarnessContext, HarnessEvent, HarnessListener, HarnessModel, HarnessSession,
+  HarnessSessionOptions, HarnessTool,
 } from '@duckpage/famulus';
 
-/** pi's profile (models.json, auth.json, settings), shared with PI Web: PI_CODING_AGENT_DIR, else ~/.pi/agent. */
-export function piAgentDir(configured?: string): string {
-  return configured?.trim()
-    || process.env.PI_CODING_AGENT_DIR?.trim()
-    || path.join(process.env.HOME || '/root', '.pi', 'agent');
+/** Where a session's pi transcript is kept, inside its working directory: what `resume` reopens. */
+export const SESSIONS_DIR = path.join('.famulus', 'sessions');
+
+/** The `pi:` config section, with the defaults local models need (pi's own are a few minutes). */
+export interface PiSettings {
+  /** Default timeout of the agent's shell commands: pi's bash tool has none, a hung command blocks the session. */
+  bashTimeoutS: number;
+  /** Max wait without bytes from the model. 0 = never. */
+  httpIdleTimeoutMs: number;
+  /** Timeout of one request to the model. */
+  providerTimeoutMs: number;
+}
+
+export function piSettings(section: Record<string, any> = {}): PiSettings {
+  const ms = (value: any, fallback: number) => (typeof value === 'number' && value >= 0 ? value : fallback);
+  return {
+    bashTimeoutS: Number(section.bash_timeout_s) > 0 ? Number(section.bash_timeout_s) : 900,
+    httpIdleTimeoutMs: ms(section.http_idle_timeout_ms, 1800000),
+    providerTimeoutMs: ms(section.provider_timeout_ms, 3600000),
+  };
 }
 
 /** "<provider>/<model>": split on the first slash only, model ids may contain more. */
@@ -29,11 +46,16 @@ export function messageText(message: any): string {
   return '';
 }
 
-/** pi's events as the core's: text deltas, tool calls, the end of a run (the last assistant message) or its error. */
+/** pi's events as the core's: text deltas, whole messages, tool calls, the end of a run (the last assistant message) or its error. */
 export function toHarnessEvent(event: any): HarnessEvent | null {
   switch (event?.type) {
     case 'message_update':
       return event.assistantMessageEvent?.type === 'text_delta' ? { type: 'text', delta: event.assistantMessageEvent.delta } : null;
+    case 'message_end': {
+      if (event.message?.role !== 'assistant' || event.message.stopReason === 'error') return null;
+      const text = messageText(event.message);
+      return text ? { type: 'message', text } : null;
+    }
     case 'tool_execution_start':
       return { type: 'tool_start', toolCallId: event.toolCallId, name: event.toolName, args: event.args };
     case 'tool_execution_end':
@@ -49,61 +71,155 @@ export function toHarnessEvent(event: any): HarnessEvent | null {
   }
 }
 
+/** The model of the `ai` section as a pi provider: an OpenAI-compatible server (Malleus, llama.cpp, vLLM...). */
+export function providerConfig(ai: HarnessContext['ai'], server: { contextWindow: number | null; images: boolean }): any {
+  const thinkingFormat = ai.openaiReasoning && ai.openaiThinkingFormat ? ai.openaiThinkingFormat : undefined;
+  return {
+    name: 'OpenAI-compatible',
+    baseUrl: ai.openaiBaseUrl,
+    api: 'openai-completions',
+    apiKey: ai.apiKey || process.env.OPENAI_API_KEY || 'none',
+    models: [{
+      id: ai.openaiModelId,
+      name: ai.openaiModelDisplayName || ai.openaiModelId,
+      reasoning: !!ai.openaiReasoning,
+      ...(ai.openaiReasoning && ai.openaiThinkingLevelMap ? { thinkingLevelMap: ai.openaiThinkingLevelMap } : {}),
+      // The explicit setting wins over what the server says.
+      input: (ai.openaiSupportsImages ?? server.images) ? ['text', 'image'] : ['text'],
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      contextWindow: ai.openaiContextWindow || server.contextWindow || 128000,
+      maxTokens: ai.openaiMaxTokens || 16384,
+      ...(thinkingFormat ? { compat: { thinkingFormat } } : {}),
+    }],
+  };
+}
+
+/** Context window and image support, as the server's /models tells them (llama.cpp and Malleus do). */
+async function serverModelInfo(ai: HarnessContext['ai']): Promise<{ contextWindow: number | null; images: boolean }> {
+  try {
+    const apiKey = ai.apiKey || process.env.OPENAI_API_KEY || '';
+    const res = await fetch(`${ai.openaiBaseUrl.replace(/\/+$/, '')}/models`, {
+      headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const list: any[] = ((await res.json()) as any)?.data || [];
+    const entry = list.find((m) => m?.id === ai.openaiModelId) || (list.length === 1 ? list[0] : null);
+    const ctx = Number(entry?.meta?.n_ctx ?? entry?.meta?.n_ctx_train ?? entry?.context_length);
+    const modalities: any[] = entry?.architecture?.input_modalities || [];
+    return { contextWindow: ctx > 0 ? ctx : null, images: modalities.includes('image') };
+  } catch (exc: any) {
+    logger.warning(`pi: model details not read from ${ai.openaiBaseUrl}/models: ${exc?.message || exc}`);
+    return { contextWindow: null, images: false };
+  }
+}
+
 export class PiHarness implements AgentHarness {
   readonly id = 'pi';
   private ctx: HarnessContext | null = null;
   private sdk: any = null;
+  private typebox: any = null;
   private models: any = null;
   private model: any = null;
+  private settings: PiSettings = piSettings();
   private agentDir = '';
 
   async initialize(ctx: HarnessContext): Promise<void> {
     this.ctx = ctx;
-    this.agentDir = piAgentDir(ctx.ai.agentDir);
+    this.settings = piSettings(ctx.settings);
+    // pi's own profile (auth, global skills and extensions) lives in the agent's data, never in the user's ~/.pi.
+    this.agentDir = ctx.dataDir;
+    fs.mkdirSync(this.agentDir, { recursive: true });
     // pi's packages are ESM-only: loaded through a real import(), resolved from this package's node_modules.
     const load = getDynamicImport();
-    this.sdk = await load(pathToFileURL(resolveEsmEntry('@earendil-works/pi-coding-agent', __dirname)).href);
+    const piEntry = resolveEsmEntry('@earendil-works/pi-coding-agent', __dirname);
+    this.sdk = await load(pathToFileURL(piEntry).href);
+    this.typebox = await load(pathToFileURL(resolveEsmEntry('typebox', path.dirname(piEntry))).href);
 
-    this.models = await this.sdk.ModelRuntime.create({
-      authPath: path.join(this.agentDir, 'auth.json'),
-      modelsPath: path.join(this.agentDir, 'models.json'),
-    });
-    if (ctx.ai.apiKey) await this.models.setRuntimeApiKey('openai', ctx.ai.apiKey);
+    // No models.json: the catalog is pi's built-in providers plus the model of the `ai` section, in memory.
+    this.models = await this.sdk.ModelRuntime.create({ authPath: path.join(this.agentDir, 'auth.json'), modelsPath: null });
+    const { ai } = ctx;
+    const providerId = ai.openaiProviderId || 'llama';
+    if (ai.openaiBaseUrl && ai.openaiModelId) this.models.registerProvider(providerId, providerConfig(ai, await serverModelInfo(ai)));
+    if (ai.apiKey) await this.models.setRuntimeApiKey('openai', ai.apiKey);
 
-    if (ctx.ai.modelName) {
-      const { provider, model } = splitModelName(ctx.ai.modelName);
+    const name = ai.modelName || (ai.openaiBaseUrl && ai.openaiModelId ? `${providerId}/${ai.openaiModelId}` : '');
+    if (name) {
+      const { provider, model } = splitModelName(name);
       this.model = this.models.getModel(provider, model);
-      if (!this.model) throw new Error(`Model '${ctx.ai.modelName}' is not in pi's catalog (provider/model): check ai.model_name and ${this.agentDir}/models.json`);
+      if (!this.model) throw new Error(`Model '${name}' is not in pi's catalog (provider/model): check ai.model_name and ai.openai_*`);
     } else {
       const available = await this.models.getAvailable();
-      if (!available.length) throw new Error(`No model available in pi's catalog (${this.agentDir}/models.json)`);
+      if (!available.length) throw new Error('No model available to pi: set ai.openai_base_url and ai.openai_model_id');
       this.model = available[0];
     }
-    logger.info(`pi harness ready (model: ${ctx.ai.modelName || this.model?.id})`);
+    logger.info(`pi harness ready (model: ${this.model.provider}/${this.model.id})`);
+  }
+
+  /** A core tool as a pi tool: its JSON schema as is, its text as the result. */
+  private piTool(tool: HarnessTool): any {
+    return {
+      name: tool.name,
+      label: tool.name,
+      description: tool.description,
+      parameters: this.typebox.Type.Unsafe(tool.parameters),
+      async execute(_toolCallId: string, params: any, signal: AbortSignal | undefined) {
+        const text = await tool.execute(params, signal || new AbortController().signal);
+        return { content: [{ type: 'text', text }], details: {} };
+      },
+    };
   }
 
   async openSession(opts: HarnessSessionOptions): Promise<HarnessSession> {
     if (!this.ctx || !this.sdk) throw new Error('pi harness used before initialize()');
-    const { createAgentSessionRuntime, createAgentSessionServices, createAgentSessionFromServices, SessionManager } = this.sdk;
+    const { createAgentSessionRuntime, createAgentSessionServices, createAgentSessionFromServices, SessionManager, SettingsManager } = this.sdk;
     const systemPrompt = opts.systemPrompt || this.ctx.systemPrompt;
     const thinkingLevel = this.ctx.ai.thinkingLevel || 'medium';
-    const agentDir = this.agentDir;
-    const model = this.model;
+    const { agentDir, model, models } = this;
+    const { bashTimeoutS, httpIdleTimeoutMs, providerTimeoutMs } = this.settings;
+    const customTools = (opts.tools || []).map((t) => this.piTool(t));
 
-    const runtime = await createAgentSessionRuntime(async ({ cwd, sessionManager, sessionStartEvent }: any) => {
+    const settingsManager = SettingsManager.inMemory({
+      httpIdleTimeoutMs,
+      enableInstallTelemetry: false, // no install ping to pi.dev, no attribution headers
+      retry: { provider: { timeoutMs: providerTimeoutMs } },
+    });
+    const bashTimeout = {
+      name: 'famulus-bash-timeout',
+      hidden: true,
+      factory: (pi: any) => {
+        pi.on('tool_call', (event: any) => {
+          if (event.toolName === 'bash' && event.input && event.input.timeout === undefined) event.input.timeout = bashTimeoutS;
+        });
+      },
+    };
+
+    // A file-backed session in the working directory, so it can be resumed after a restart.
+    const sessionDir = path.join(opts.cwd, SESSIONS_DIR);
+    fs.mkdirSync(sessionDir, { recursive: true });
+    const resumable = !!opts.resume && fs.existsSync(opts.resume);
+    if (opts.resume && !resumable) logger.warning(`pi: session ${opts.resume} not found, starting a new one`);
+    const sessionManager = resumable
+      ? SessionManager.open(opts.resume, sessionDir, opts.cwd)
+      : SessionManager.create(opts.cwd, sessionDir);
+
+    const runtime = await createAgentSessionRuntime(async ({ cwd, sessionManager: sm, sessionStartEvent }: any) => {
       // The configured system prompt: otherwise pi would use only the context files (AGENTS.md) of the cwd.
-      const services = await createAgentSessionServices({ cwd, agentDir, resourceLoaderOptions: { systemPrompt } });
-      const result = await createAgentSessionFromServices({ services, sessionManager, sessionStartEvent, model, thinkingLevel });
+      const services = await createAgentSessionServices({
+        cwd, agentDir, settingsManager, modelRuntime: models,
+        resourceLoaderOptions: { systemPrompt, extensionFactories: [bashTimeout] },
+      });
+      const result = await createAgentSessionFromServices({ services, sessionManager: sm, sessionStartEvent, model, thinkingLevel, customTools });
       return { ...result, services, diagnostics: services.diagnostics };
-    }, { cwd: opts.cwd, agentDir, sessionManager: SessionManager.inMemory(opts.cwd) });
+    }, { cwd: opts.cwd, agentDir, sessionManager });
 
     return new PiSession(runtime);
   }
 
   async testConnection(): Promise<[boolean, string]> {
     const models = await this.listModels();
-    const { provider } = splitModelName(this.ctx?.ai.modelName || '');
-    // The catalog holds every provider of models.json: count only the configured one.
+    const provider = this.model?.provider || '';
+    // The catalog holds every built-in provider too: count only the configured one.
     const own = provider ? models.filter((m) => m.provider === provider) : models;
     return [true, `${own.length} models available${provider ? ` (${provider})` : ''}`];
   }
@@ -136,6 +252,10 @@ class PiSession implements HarnessSession {
 
   get id(): string {
     return this.runtime.session.sessionId;
+  }
+
+  get resumeRef(): string {
+    return this.runtime.session.sessionManager?.getSessionFile?.() || '';
   }
 
   async prompt(text: string, attachments: HarnessAttachment[] = []): Promise<string> {

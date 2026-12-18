@@ -30,5 +30,5 @@ The README is the landing page: what the module does, the install, a table of `d
 
 ## Local by design
 
-The module opens no connection the user did not configure: pi talks only to the model server of its profile. pi's
+The module opens no connection the user did not configure: pi talks only to the model server of the `ai` section. pi's
 version is pinned here and bumped in a dedicated pull request.
