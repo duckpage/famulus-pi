@@ -54,6 +54,11 @@ test.before(async () => {
   process.env.DATA_DIR = path.join(work, 'data');
   process.env.PI_OFFLINE = '1';
   process.env.PI_TELEMETRY = '0';
+  // The owner's skills: the core hands their folder to the harness.
+  process.env.SKILLS_DIR = path.join(work, 'skills');
+  fs.mkdirSync(path.join(process.env.SKILLS_DIR, 'quote-builder'), { recursive: true });
+  fs.writeFileSync(path.join(process.env.SKILLS_DIR, 'quote-builder', 'SKILL.md'),
+    '---\nname: quote-builder\ndescription: Builds a quote from a price list.\n---\n\nRead the price list, then write the quote.\n');
   const { FamulusAgent } = require('@duckpage/famulus');
   agent = new FamulusAgent({
     ai: { provider: 'pi', modelName: '', apiKey: '', thinkingLevel: 'off', defaultSystemPrompt: 'You are a test agent.',
@@ -80,6 +85,7 @@ test('a prompt runs as a pi session in its working directory, on the model of th
   const sent = JSON.stringify(chat[0].body);
   assert.ok(sent.includes('You are a test agent.'), 'system prompt');
   assert.ok(sent.includes(cwd), 'working directory');
+  assert.ok(sent.includes('quote-builder') && sent.includes('Builds a quote from a price list.'), 'the core\'s skills are offered');
 });
 
 test('the model calls a core tool and gets its text back', async () => {

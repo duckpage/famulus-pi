@@ -2,11 +2,11 @@
 
 ## A prompt
 
-Every `ctx.ai.analyze(prompt, { cwd })` of a task, and every session the core opens, becomes one pi session:
+Every run of the core (a module's request, or a task's `ctx.ai.analyze(prompt, { cwd })`) becomes one pi session:
 
-1. a pi session runtime in `cwd` (the project of the request), with the core's system prompt in place of pi's
-   default (pi still reads the `AGENTS.md` and the skills it finds there), pi's tools and the core's tools for the
-   session (`tools`);
+1. a pi session runtime in `cwd` (the run's workspace), with the core's system prompt in place of pi's default, pi's
+   tools and the core's tools for the session (`tools`). pi reads the `AGENTS.md` and the skills it finds in `cwd`,
+   and the core's skills in place: the modules' skills and the owner's `SKILLS_DIR` (`ctx.skillsDirs`);
 2. the prompt, with its images if any;
 3. the session runs until pi is idle (tool calls included, retries included);
 4. the answer is the text of the last assistant message; a model error is an error, not an empty answer;
