@@ -61,8 +61,9 @@ test.before(async () => {
     '---\nname: quote-builder\ndescription: Builds a quote from a price list.\n---\n\nRead the price list, then write the quote.\n');
   const { FamulusAgent } = require('@duckpage/famulus');
   agent = new FamulusAgent({
-    ai: { provider: 'pi', modelName: '', apiKey: '', thinkingLevel: 'off', defaultSystemPrompt: 'You are a test agent.',
-      openaiBaseUrl: `http://127.0.0.1:${port}/v1`, openaiModelId: 'fake-model', openaiProviderId: 'fake' },
+    ai: { provider: 'pi', modelName: '', apiKey: '', thinkingLevel: 'medium', defaultSystemPrompt: 'You are a test agent.',
+      openaiBaseUrl: `http://127.0.0.1:${port}/v1`, openaiModelId: 'fake-model', openaiProviderId: 'fake',
+      openaiReasoning: true, openaiThinkingFormat: 'qwen-chat-template' },
     extra: { modules: [path.resolve(__dirname, '..')], pi: { bash_timeout_s: 1 } },
   });
   harness = agent.harness;
@@ -109,6 +110,25 @@ test('the model calls a core tool and gets its text back', async () => {
     assert.ok(lastTools.some((t) => t.function?.name === 'lookup'), 'the tool is offered to the model');
   } finally {
     await session.dispose();
+  }
+});
+
+test('a session can turn thinking off while the global setting keeps it on', async () => {
+  const normal = await harness.openSession({ cwd: path.join(work, 'thinking-normal') });
+  try {
+    await normal.prompt('Say hello.');
+    const body = requests.filter((r) => r.url.endsWith('/chat/completions')).at(-1).body;
+    assert.equal(body.chat_template_kwargs?.enable_thinking, true);
+  } finally {
+    await normal.dispose();
+  }
+  const off = await harness.openSession({ cwd: path.join(work, 'thinking-off'), thinkingLevel: 'off' });
+  try {
+    await off.prompt('Say hello.');
+    const body = requests.filter((r) => r.url.endsWith('/chat/completions')).at(-1).body;
+    assert.equal(body.chat_template_kwargs?.enable_thinking, false);
+  } finally {
+    await off.dispose();
   }
 });
 

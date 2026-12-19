@@ -176,7 +176,8 @@ export class PiHarness implements AgentHarness {
     const systemPrompt = opts.systemPrompt || this.ctx.systemPrompt;
     // The core's skills (the modules', then the owner's), read in place next to the ones pi finds in the cwd.
     const additionalSkillPaths = (this.ctx.skillsDirs || []).filter((dir) => fs.existsSync(dir));
-    const thinkingLevel = this.ctx.ai.thinkingLevel || 'medium';
+    // A run may override the instance's thinking level (e.g. off for a translation).
+    const thinkingLevel = (opts as HarnessSessionOptions & { thinkingLevel?: string }).thinkingLevel ?? this.ctx.ai.thinkingLevel ?? 'medium';
     const { agentDir, model, models } = this;
     const { bashTimeoutS, httpIdleTimeoutMs, providerTimeoutMs } = this.settings;
     const customTools = (opts.tools || []).map((t) => this.piTool(t));
